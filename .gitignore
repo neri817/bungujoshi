@@ -1,0 +1,6 @@
+private-data/
+*.xlsx
+*.zip
+backup-*.json
+map.png
+.DS_Store
