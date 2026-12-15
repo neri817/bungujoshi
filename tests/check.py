@@ -70,6 +70,20 @@ for prof, d in data.items():
     by_row = {}
     for i in d['items']: by_row.setdefault(i['id'].split('-')[0], set()).add((i['boothId'], i['period']))
     assert all(len(v) == 1 for v in by_row.values()), '1行は1ブース・1時間帯'
+    # AM順路：入口→AM商品のExcel行順のブース。各区間は前の地点から番号位置までの直角の折れ線
+    am = d.get('amRoute')
+    assert am, (prof, 'amRouteがない')
+    assert [s['boothId'] for s in am] == list(dict.fromkeys(i['boothId'] for i in d['items'] if i['period'] == 'AM')), (prof, 'AM順路がExcel順と不一致')
+    bxy = {b['id']: b['xy'] for b in d['booths']}
+    prev = None
+    for s in am:
+        path = s['path']
+        assert path[-1] == s['xy'] and (path[0] == prev if prev else abs(path[0][0] - 258) + abs(path[0][1] - 990) <= 30), (prof, s['boothId'], '区間の始点・終点')
+        assert all(a[0] == b[0] or a[1] == b[1] for a, b in zip(path, path[1:])), (prof, s['boothId'], '直角でない区間')
+        assert all(0 <= x <= 1460 and 0 <= y <= 1056 for x, y in path)
+        assert ((s['xy'][0] - bxy[s['boothId']][0]) ** 2 + (s['xy'][1] - bxy[s['boothId']][1]) ** 2) ** .5 <= 45, (prof, s['boothId'], '番号がブースから遠い')
+        assert all(((s['xy'][0] - x) ** 2 + (s['xy'][1] - y) ** 2) ** .5 >= 20 for x, y in d['route']), (prof, s['boothId'], 'PMの番号と重なる')
+        prev = s['xy']
 if set(data) == {'N', 'Y'}:
     n, y = data['N'], data['Y']
     assert n['booths'] == y['booths'] and n['route'] == y['route'], 'N/Yでブース・巡回座標が不一致'

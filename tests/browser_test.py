@@ -148,7 +148,9 @@ def fixture(profile, n_items=4):
              {'id': 'r2-1', 'boothId': 'X-02', 'exhibitor': 'Sample<b>B</b>', 'name': '<img src=x onerror="window.__xss=1">', 'priority': '♡', 'period': 'PM'},
              {'id': 'r3-1', 'boothId': 'X-02', 'exhibitor': 'Sample<b>B</b>', 'name': 'インク', 'priority': '', 'period': 'PM'}][:n_items]
     route = [[100 + i * 60, 500] for i in range(19)]
-    return {'schemaVersion': 1, 'eventId': 'bungujoshi-2026', 'profile': profile, 'items': items, 'booths': booths, 'route': route}
+    am = [{'boothId': 'X-01', 'xy': [230, 300], 'path': [[258, 990], [230, 990], [230, 300]]},
+          {'boothId': 'X-03', 'xy': [1300, 230], 'path': [[230, 300], [230, 230], [1300, 230]]}]
+    return {'schemaVersion': 1, 'eventId': 'bungujoshi-2026', 'profile': profile, 'items': items, 'booths': booths, 'route': route, 'amRoute': am}
 
 
 def free_port():
@@ -171,6 +173,7 @@ def check(name, cond, detail=''):
 
 
 def main():
+    V = int(re.search(r"VERSION='(\d+)'", (ROOT / 'public' / 'app.js').read_text()).group(1)); V2 = V + 1
     chrome = next((c for c in CHROMES if c and Path(c).exists()), None)
     if not chrome: sys.exit('Chromeが見つかりません（環境変数CHROMEで指定）')
     tmp = Path(tempfile.mkdtemp(prefix='event-nav-test-'))
@@ -183,7 +186,12 @@ def main():
            'route.json': json.dumps({**fixture('N'), 'route': fixture('N')['route'][:18]}),
            'xy.json': json.dumps({**fixture('N'), 'booths': [{'id': 'X-01', 'name': 'a', 'xy': [5000, 1]}]}),
            'profile.json': json.dumps({**fixture('N'), 'profile': 'Z'}),
-           'backup-state.json': json.dumps({'data': fixture('N'), 'checked': 'r1-1', 'visited': []})}
+           'backup-state.json': json.dumps({'data': fixture('N'), 'checked': 'r1-1', 'visited': []}),
+           'amxy.json': json.dumps({**fixture('N'), 'amRoute': [{'boothId': 'X-01', 'xy': [230, 300], 'path': [[9999, 1]]}]}),
+           'ambooth.json': json.dumps({**fixture('N'), 'amRoute': [{'boothId': 'Z-99', 'xy': [230, 300], 'path': [[230, 300]]}]})}
+    legacy = {k: v for k, v in fixture('N').items() if k != 'amRoute'}
+    (fx / 'legacy-n.json').write_text(json.dumps(legacy, ensure_ascii=False))
+    (fx / 'backup-v2.json').write_text(json.dumps({'data': legacy, 'checked': ['r1-2'], 'visited': [3]}, ensure_ascii=False))
     for k, v in bad.items(): (fx / k).write_text(v)
     (fx / 'big.json').write_text(' ' * 2_000_001 + '{}')
     png(fx / 'map.png', 3484, 2519); png(fx / 'small.png', 100, 100); png(fx / 'corrupt.png', 3484, 2519, corrupt=True); png(fx / 'baddata.png', 3484, 2519, garbage=True)
@@ -201,16 +209,17 @@ def main():
         p.cmd('Emulation.setTouchEmulationEnabled', {'enabled': True, 'maxTouchPoints': 5})
 
         # 1. SW登録とキャッシュ実測
-        p.wait("document.getElementById('status').textContent.includes('オフライン準備完了 v2')")
+        p.wait(f"document.getElementById('status').textContent.includes('オフライン準備完了 v{V}')")
         check('SW制御下で事前キャッシュ7ファイルを実測', True)
         check('初回は設定タブを表示', p.js("!document.getElementById('settings').hidden"))
         keys = p.js("caches.keys()")
-        check('キャッシュはevent-nav-v2のみ', keys == ['event-nav-v2'], keys)
+        check(f'キャッシュはevent-nav-v{V}のみ', keys == [f'event-nav-v{V}'], keys)
 
         # 2. 入力検証（不正JSONは拒否し、保存しない）
         expect = {'notjson.json': 'JSONとして読み込めません', 'null.json': 'データ形式が不正', 'array.json': 'データ形式が不正',
                   'event.json': 'データ形式が不正', 'dup.json': '商品不正', 'route.json': 'データ形式が不正', 'xy.json': 'ブース不正',
-                  'profile.json': 'データ形式が不正', 'backup-state.json': '状態不正', 'big.json': '大きすぎ'}
+                  'profile.json': 'データ形式が不正', 'backup-state.json': '状態不正', 'big.json': '大きすぎ',
+                  'amxy.json': 'AM順路不正', 'ambooth.json': 'AM順路不正'}
         for f, msg in expect.items():
             m = p.upload('#json', fx / f)
             check(f'不正JSON拒否: {f}', msg in m and p.js("localStorage.getItem('event-nav-v1')===null"), m)
@@ -232,8 +241,17 @@ def main():
         check('進捗表示', '1 / 4 購入済み' in p.text('progress'), p.text('progress'))
         p.click('#pending'); check('未購入のみフィルタ', p.js("document.querySelectorAll('#items .entry').length") == 3); p.click('#pending')
         p.js("document.querySelector('nav [data-tab=route]').click()")
+        check('巡回は既定でAM・Excel順の地点', p.js("document.getElementById('routePeriod').value") == 'AM' and p.js("document.querySelectorAll('#stops .entry').length") == 2 and p.text('next') == '次の地点：AM 1 / 2（X-01）', p.text('next'))
+        p.click('#stops input[type=checkbox]')
+        st = json.loads(p.js("localStorage.getItem('event-nav-v1')"))
+        check('AM地点の訪問を保存', st['visitedAm'] == ['X-01'] and st['visited'] == [] and p.text('next') == '次の地点：AM 2 / 2（X-03）', (st, p.text('next')))
+        p.js("{const s=document.getElementById('routePeriod');s.value='PM';s.onchange()}")
+        check('PMに切替で19地点', p.js("document.querySelectorAll('#stops .entry').length") == 19)
         p.click('#stops input[type=checkbox]')
         check('巡回チェックと次の地点', p.text('next') == '次の地点：2 / 19', p.text('next'))
+        p.js("{const s=document.getElementById('period');s.value='AM';s.onchange()}")
+        check('買い物の時間帯AMで巡回もAM', p.js("document.getElementById('routePeriod').value") == 'AM')
+        p.js("{const s=document.getElementById('period');s.value='all';s.onchange()}")
 
         # 5. PNG検証
         for f, msg in {'fake.png': 'PNG形式ではありません', 'small.png': '指定の会場PNG', 'corrupt.png': '途中で切れています', 'baddata.png': '画像を読み込めません'}.items():
@@ -245,7 +263,7 @@ def main():
         p.reload()
         p.wait("document.getElementById('status').textContent.includes('地図済み')")
         st = json.loads(p.js("localStorage.getItem('event-nav-v1')"))
-        check('再起動後のチェック・巡回・画像の復元', st['checked'] == ['r1-1'] and st['visited'] == [1] and p.js("document.getElementById('image').getAttribute('href').startsWith('blob:')"))
+        check('再起動後のチェック・巡回・画像の復元', st['checked'] == ['r1-1'] and st['visited'] == [1] and st['visitedAm'] == ['X-01'] and p.js("document.getElementById('image').getAttribute('href').startsWith('blob:')"))
         check('復元後は買い物タブ', not p.js("document.getElementById('list').hidden"))
 
         # 7. 地図：検索（全角・ハイフン揺れ）、ピン、パン、ピンチ
@@ -256,10 +274,19 @@ def main():
         check('ハイフンなし検索', p.js("document.querySelectorAll('#results button').length") == 1)
         p.click('#results button')
         vb = p.viewbox(); check('検索結果へズーム', abs(vb[2] - 365) < 1 and abs(vb[0] + vb[2] / 2 - 200) < 1, vb)
-        check('ピンは対象ブースのみ+巡回済み+選択', p.js("document.querySelectorAll('#pins circle').length") == 2 + 1 + 1)
-        widths = p.js("[...document.querySelectorAll('#pins circle')].map(c=>Math.round(c.getBoundingClientRect().width))")
+        p.js("{const s=document.getElementById('routePeriod');s.value='PM';s.onchange()}")
+        check('PM：ピンは対象ブースのみ+巡回済み+選択、順路線なし', p.js("document.querySelectorAll('#pins circle').length") == 2 + 1 + 1 and p.js("document.querySelectorAll('#pins polyline').length") == 0)
+        p.click('#rpToggle')
+        check('AM：順路線2区間・番号2つ（地図上で切替）', p.text('rpToggle') == '順路 AM' and p.js("document.querySelectorAll('#pins polyline').length") == 2 and p.js("[...document.querySelectorAll('#pins text')].map(t=>t.textContent).join()") == '1,2')
+        sw_ = p.js("[...document.querySelectorAll('#pins polyline')].map(l=>+l.getAttribute('stroke-width'))")
+        check('次の地点への区間を強調', sw_[1] > sw_[0] * 1.5, sw_)
+        check('訪問済みAM地点は緑・次の地点は橙', p.js("[...document.querySelectorAll('#pins circle')].map(c=>c.getAttribute('fill')).filter(f=>f==='#27835b'||f==='#d9480f').join()") == '#27835b,#d9480f')
+        fs = p.js("[...document.querySelectorAll('#pins text')].map(t=>Math.round(t.getBoundingClientRect().height))")
+        check('番号の文字は拡大率に依存せず読める大きさ', all(9 <= h <= 22 for h in fs), fs)
+        widths = p.js("[...document.querySelectorAll('#pins circle:not([fill=none])')].map(c=>Math.round(c.getBoundingClientRect().width))")
+        check('選択位置は塗りなしのリング（下の番号を隠さない）', p.js("document.querySelectorAll('#pins circle[fill=none]').length") == 1)
         check('ピンは拡大率に依存せず画面上18〜26px', all(16 <= w <= 28 for w in widths), widths)
-        p.click('#fit'); widths = p.js("[...document.querySelectorAll('#pins circle')].map(c=>Math.round(c.getBoundingClientRect().width))")
+        p.click('#fit'); widths = p.js("[...document.querySelectorAll('#pins circle:not([fill=none])')].map(c=>Math.round(c.getBoundingClientRect().width))")
         check('全体表示でもピンが見える', all(16 <= w <= 28 for w in widths), widths)
         p.click('#plus'); p.click('#plus')
         r = p.js("(()=>{let r=document.getElementById('svg').getBoundingClientRect();return [r.left,r.top,r.width,r.height]})()")
@@ -296,21 +323,21 @@ def main():
 
         # 9. 更新制御：新版は待機し、明示操作でのみ適用。HTTPキャッシュの旧版を混入させない
         server = serve(site, port, log)
-        for f, a, b in (('sw.js', "event-nav-v2", "event-nav-v3"), ('app.js', "VERSION='2'", "VERSION='3'")):
+        for f, a, b in (('sw.js', f"event-nav-v{V}", f"event-nav-v{V2}"), ('app.js', f"VERSION='{V}'", f"VERSION='{V2}'")):
             s = (site / f).read_text(); assert s.count(a) == 1; (site / f).write_text(s.replace(a, b))
         (site / 'app.js').write_text((site / 'app.js').read_text() + '\n// marker-v3\n')
         p.click('#check')
         p.wait("!document.getElementById('update').hidden", 20)
-        check('新版は待機し、更新ボタンを表示', p.js("document.getElementById('status').textContent.includes('v2')"))
+        check('新版は待機し、更新ボタンを表示', p.js(f"document.getElementById('status').textContent.includes('v{V}')"))
         p.reload()
-        check('通常の再読み込みでは旧版のまま', p.js("document.getElementById('status').textContent.includes('v2')||document.getElementById('status').textContent.includes('オフライン未準備')"))
+        check('通常の再読み込みでは旧版のまま', p.js(f"document.getElementById('status').textContent.includes('v{V}')||document.getElementById('status').textContent.includes('オフライン未準備')"))
         p.wait("!document.getElementById('update').hidden")
         n_dialog = len(cdp.dialogs)
         p.click('#update')
-        p.wait("document.getElementById('status').textContent.includes('オフライン準備完了 v3')")
+        p.wait(f"document.getElementById('status').textContent.includes('オフライン準備完了 v{V2}')")
         check('明示適用で確認ダイアログ', len(cdp.dialogs) > n_dialog and 'イベント当日' in cdp.dialogs[-1])
-        check('旧キャッシュ削除', p.js("caches.keys()") == ['event-nav-v3'])
-        check('新キャッシュは最新ファイル', p.js("caches.open('event-nav-v3').then(c=>c.match(new URL('app.js',location.href).href)).then(r=>r.text()).then(t=>t.includes('marker-v3'))"))
+        check('旧キャッシュ削除', p.js("caches.keys()") == [f'event-nav-v{V2}'])
+        check('新キャッシュは最新ファイル', p.js(f"caches.open('event-nav-v{V2}').then(c=>c.match(new URL('app.js',location.href).href)).then(r=>r.text()).then(t=>t.includes('marker-v3'))"))
         check('更新後もデータ保持', json.loads(p.js("localStorage.getItem('event-nav-v1')"))['checked'] == ['r1-1'])
 
         # 10. バックアップ（ダウンロード経路と共有シート経路）
@@ -320,7 +347,7 @@ def main():
         while time.time() < end and not list(dl.glob('backup-N-*.json')): time.sleep(0.1)
         files = list(dl.glob('backup-N-*.json'))
         b = json.loads(files[0].read_text()) if files else {}
-        check('バックアップJSONをダウンロード', b.get('checked') == ['r1-1'] and b.get('visited') == [1] and b.get('data', {}).get('profile') == 'N')
+        check('バックアップJSONをダウンロード', b.get('checked') == ['r1-1'] and b.get('visited') == [1] and b.get('visitedAm') == ['X-01'] and b.get('data', {}).get('profile') == 'N')
         p.js("window.__shared=null;navigator.canShare=()=>true;navigator.share=async({files})=>{window.__shared=[files[0].name,await files[0].text()]}")
         p.click('#export'); p.wait("window.__shared!==null")
         name, text = p.js("window.__shared")
@@ -337,15 +364,24 @@ def main():
         check('別プロファイルを承認で置換', p.text('profile') == 'Y' and json.loads(p.js("localStorage.getItem('event-nav-v1')"))['checked'] == [], m)
         if files:
             p.upload('#json', files[0])
-            check('バックアップから復元', p.text('profile') == 'N' and json.loads(p.js("localStorage.getItem('event-nav-v1')"))['visited'] == [1])
+            check('バックアップから復元', p.text('profile') == 'N' and json.loads(p.js("localStorage.getItem('event-nav-v1')"))['visited'] == [1] and json.loads(p.js("localStorage.getItem('event-nav-v1')"))['visitedAm'] == ['X-01'])
+        m = p.upload('#json', fx / 'backup-v2.json')
+        st = json.loads(p.js("localStorage.getItem('event-nav-v1')"))
+        check('v2形式のバックアップ（visitedAmなし）を復元', st['checked'] == ['r1-2'] and st['visited'] == [3] and st['visitedAm'] == [], m)
+        p.js("document.querySelector('nav [data-tab=route]').click()");p.js("{const s=document.getElementById('routePeriod');s.value='AM';s.onchange()}")
+        check('AM順路のない旧JSONでは再取り込みを案内', 'AM順路データがありません' in p.text('next') and p.js("document.querySelectorAll('#stops .entry').length") == 0)
+        m = p.upload('#json', fx / 'n.json')
+        check('最新JSONを同一プロファイルで再取り込み→チェック引き継ぎ・AM順路表示', json.loads(p.js("localStorage.getItem('event-nav-v1')"))['checked'] == ['r1-2'] and p.js("document.querySelectorAll('#stops .entry').length") == 2, m)
+        p.upload('#json', fx / 'legacy-n.json')
+        check('AM順路のない旧JSONも取り込める', 'AM順路データがありません' in p.text('next'))
 
         # 12. 容量不足時の警告と表示の巻き戻し
         p.js("document.querySelector('nav [data-tab=list]').click()")
         p.js("window.__set=Storage.prototype.setItem;Storage.prototype.setItem=()=>{throw new DOMException('full','QuotaExceededError')}")
         n_dialog = len(cdp.dialogs)
-        p.js("document.querySelectorAll('#items input[type=checkbox]')[1].click()")
+        p.js("window.__cb=document.querySelector('#items input[type=checkbox]:not(:checked)');window.__cbId=[...document.querySelectorAll('#items input[type=checkbox]')].indexOf(window.__cb);window.__cb.click()")
         check('容量不足で警告', len(cdp.dialogs) > n_dialog and '空き容量' in cdp.dialogs[-1])
-        check('保存失敗時はチェック表示を戻す', not p.js("document.querySelectorAll('#items input[type=checkbox]')[1].checked"))
+        check('保存失敗時はチェック表示を戻す', not p.js("document.querySelectorAll('#items input[type=checkbox]')[window.__cbId].checked"))
         p.js("Storage.prototype.setItem=window.__set")
 
         # 13. 破損したlocalStorageでも地図は復元し、エラーを表示
