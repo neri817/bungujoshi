@@ -280,6 +280,7 @@ def main():
         check('AM：順路線2区間・番号2つ（地図上で切替）', p.text('rpToggle') == '順路 AM' and p.js("document.querySelectorAll('#pins polyline').length") == 2 and p.js("[...document.querySelectorAll('#pins text')].map(t=>t.textContent).join()") == '1,2')
         sw_ = p.js("[...document.querySelectorAll('#pins polyline')].map(l=>+l.getAttribute('stroke-width'))")
         check('次の地点への区間を強調', sw_[1] > sw_[0] * 1.5, sw_)
+        check('AM順路線はティール', p.js("[...document.querySelectorAll('#pins polyline')].every(l=>l.getAttribute('stroke')==='#00838f')") is True)
         check('訪問済みAM地点は緑・次の地点は橙', p.js("[...document.querySelectorAll('#pins circle')].map(c=>c.getAttribute('fill')).filter(f=>f==='#27835b'||f==='#d9480f').join()") == '#27835b,#d9480f')
         fs = p.js("[...document.querySelectorAll('#pins text')].map(t=>Math.round(t.getBoundingClientRect().height))")
         check('番号の文字は拡大率に依存せず読める大きさ', all(9 <= h <= 22 for h in fs), fs)
