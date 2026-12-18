@@ -150,7 +150,9 @@ def fixture(profile, n_items=4):
     route = [[100 + i * 60, 500] for i in range(19)]
     am = [{'boothId': 'X-01', 'xy': [230, 300], 'path': [[258, 990], [230, 990], [230, 300]]},
           {'boothId': 'X-03', 'xy': [1300, 230], 'path': [[230, 300], [230, 230], [1300, 230]]}]
-    return {'schemaVersion': 1, 'eventId': 'bungujoshi-2026', 'profile': profile, 'items': items, 'booths': booths, 'route': route, 'amRoute': am}
+    stops = [[258, 990]] + route + [[1384, 783]]
+    pm = [[stops[i], stops[i + 1]] for i in range(20)]       # 入口→①…⑲→レジ
+    return {'schemaVersion': 1, 'eventId': 'bungujoshi-2026', 'profile': profile, 'items': items, 'booths': booths, 'route': route, 'amRoute': am, 'pmPaths': pm}
 
 
 def free_port():
@@ -188,8 +190,10 @@ def main():
            'profile.json': json.dumps({**fixture('N'), 'profile': 'Z'}),
            'backup-state.json': json.dumps({'data': fixture('N'), 'checked': 'r1-1', 'visited': []}),
            'amxy.json': json.dumps({**fixture('N'), 'amRoute': [{'boothId': 'X-01', 'xy': [230, 300], 'path': [[9999, 1]]}]}),
-           'ambooth.json': json.dumps({**fixture('N'), 'amRoute': [{'boothId': 'Z-99', 'xy': [230, 300], 'path': [[230, 300]]}]})}
-    legacy = {k: v for k, v in fixture('N').items() if k != 'amRoute'}
+           'ambooth.json': json.dumps({**fixture('N'), 'amRoute': [{'boothId': 'Z-99', 'xy': [230, 300], 'path': [[230, 300]]}]}),
+           'pmlen.json': json.dumps({**fixture('N'), 'pmPaths': fixture('N')['pmPaths'][:19]}),
+           'pmxy.json': json.dumps({**fixture('N'), 'pmPaths': [[[1, 1], [1, 9999]]] * 20})}
+    legacy = {k: v for k, v in fixture('N').items() if k not in ('amRoute', 'pmPaths')}
     (fx / 'legacy-n.json').write_text(json.dumps(legacy, ensure_ascii=False))
     (fx / 'backup-v2.json').write_text(json.dumps({'data': legacy, 'checked': ['r1-2'], 'visited': [3]}, ensure_ascii=False))
     for k, v in bad.items(): (fx / k).write_text(v)
@@ -219,7 +223,7 @@ def main():
         expect = {'notjson.json': 'JSONとして読み込めません', 'null.json': 'データ形式が不正', 'array.json': 'データ形式が不正',
                   'event.json': 'データ形式が不正', 'dup.json': '商品不正', 'route.json': 'データ形式が不正', 'xy.json': 'ブース不正',
                   'profile.json': 'データ形式が不正', 'backup-state.json': '状態不正', 'big.json': '大きすぎ',
-                  'amxy.json': 'AM順路不正', 'ambooth.json': 'AM順路不正'}
+                  'amxy.json': 'AM順路不正', 'ambooth.json': 'AM順路不正', 'pmlen.json': 'PM順路不正', 'pmxy.json': 'PM順路不正'}
         for f, msg in expect.items():
             m = p.upload('#json', fx / f)
             check(f'不正JSON拒否: {f}', msg in m and p.js("localStorage.getItem('event-nav-v1')===null"), m)
@@ -275,9 +279,15 @@ def main():
         p.click('#results button')
         vb = p.viewbox(); check('検索結果へズーム', abs(vb[2] - 365) < 1 and abs(vb[0] + vb[2] / 2 - 200) < 1, vb)
         p.js("{const s=document.getElementById('routePeriod');s.value='PM';s.onchange()}")
-        check('PM：ピンは対象ブースのみ+巡回済み+選択、順路線なし', p.js("document.querySelectorAll('#pins circle').length") == 2 + 1 + 1 and p.js("document.querySelectorAll('#pins polyline').length") == 0)
-        p.click('#rpToggle')
-        check('AM：順路線2区間・番号2つ（地図上で切替）', p.text('rpToggle') == '順路 AM' and p.js("document.querySelectorAll('#pins polyline').length") == 2 and p.js("[...document.querySelectorAll('#pins text')].map(t=>t.textContent).join()") == '1,2')
+        check('PM：地図もPM表示（巡回の時間帯に連動）', p.js("document.getElementById('mapMode').value") == 'PM')
+        check('PM：ブース2+番号19+選択リング、順路線20区間（入口→①…⑲→レジ）', p.js("document.querySelectorAll('#pins circle').length") == 2 + 19 + 1 and p.js("document.querySelectorAll('#pins polyline').length") == 20)
+        check('PM：線と番号は赤紫、巡回済み①は緑・次の②は橙', p.js("[...document.querySelectorAll('#pins polyline')].every(l=>l.getAttribute('stroke')==='#8c1351')") is True and p.js("[...document.querySelectorAll('#pins circle')].filter(c=>c.getAttribute('cy')==='500'&&['100','160'].includes(c.getAttribute('cx'))).map(c=>c.getAttribute('fill')).join()") == '#27835b,#d9480f')
+        sw_ = p.js("[...document.querySelectorAll('#pins polyline')].map(l=>+l.getAttribute('stroke-width'))")
+        check('PM：次の地点（②）への区間を強調', sw_[1] > sw_[0] * 1.5 and sw_[2] == sw_[0], sw_)
+        p.js("{const s=document.getElementById('mapMode');s.value='none';s.onchange()}")
+        check('無印：順路線・番号なし、ブースと選択リングのみ。巡回の時間帯はそのまま', p.js("document.querySelectorAll('#pins polyline,#pins text').length") == 0 and p.js("document.querySelectorAll('#pins circle').length") == 3 and p.js("document.getElementById('routePeriod').value") == 'PM')
+        p.js("{const s=document.getElementById('mapMode');s.value='AM';s.onchange()}")
+        check('AM：順路線2区間・番号2つ（地図上で切替、巡回もAMに）', p.js("document.getElementById('routePeriod').value") == 'AM' and p.js("document.querySelectorAll('#pins polyline').length") == 2 and p.js("[...document.querySelectorAll('#pins text')].map(t=>t.textContent).join()") == '1,2')
         sw_ = p.js("[...document.querySelectorAll('#pins polyline')].map(l=>+l.getAttribute('stroke-width'))")
         check('次の地点への区間を強調', sw_[1] > sw_[0] * 1.5, sw_)
         check('AM順路線はティール', p.js("[...document.querySelectorAll('#pins polyline')].every(l=>l.getAttribute('stroke')==='#00838f')") is True)
@@ -377,6 +387,8 @@ def main():
         check('最新JSONを同一プロファイルで再取り込み→チェック引き継ぎ・AM順路表示', json.loads(p.js("localStorage.getItem('event-nav-v1')"))['checked'] == ['r1-2'] and p.js("document.querySelectorAll('#stops .entry').length") == 2, m)
         p.upload('#json', fx / 'legacy-n.json')
         check('AM順路のない旧JSONも取り込める', 'AM順路データがありません' in p.text('next'))
+        p.js("{const s=document.getElementById('routePeriod');s.value='PM';s.onchange()}")
+        check('PM順路線のない旧JSON：PMは番号①〜⑲のみ表示', p.js("document.querySelectorAll('#pins text').length") == 19 and p.js("document.querySelectorAll('#pins polyline').length") == 0)
 
         # 12. 容量不足時の警告と表示の巻き戻し
         p.js("document.querySelector('nav [data-tab=list]').click()")

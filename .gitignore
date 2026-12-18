@@ -4,3 +4,5 @@ private-data/
 backup-*.json
 map.png
 .DS_Store
+map-*.png
+*.pdf

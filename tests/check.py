@@ -84,9 +84,18 @@ for prof, d in data.items():
         assert ((s['xy'][0] - bxy[s['boothId']][0]) ** 2 + (s['xy'][1] - bxy[s['boothId']][1]) ** 2) ** .5 <= 45, (prof, s['boothId'], '番号がブースから遠い')
         assert all(((s['xy'][0] - x) ** 2 + (s['xy'][1] - y) ** 2) ** .5 >= 20 for x, y in d['route']), (prof, s['boothId'], 'PMの番号と重なる')
         prev = s['xy']
+    # PM順路線：元PNGの順路を写した20区間（入口→①…⑲→レジ）。各区間は前の番号から次の番号までの直角の折れ線
+    pm = d.get('pmPaths')
+    assert pm and len(pm) == 20, (prof, 'pmPathsは20区間')
+    stops = [None] + d['route'] + [None]
+    for k, path in enumerate(pm):
+        assert 2 <= len(path) and all(0 <= x <= 1460 and 0 <= y <= 1056 for x, y in path), (prof, k)
+        assert all(a[0] == b[0] or a[1] == b[1] for a, b in zip(path, path[1:])), (prof, k, 'PM：直角でない区間')
+        assert (path[0] == stops[k] if k else abs(path[0][0] - 258) + abs(path[0][1] - 990) <= 30) and (path[-1] == stops[k + 1] if k < 19 else True), (prof, k, 'PM：区間の始点・終点')
+        assert k == 0 or path[0] == pm[k - 1][-1], (prof, k, 'PM：区間がつながらない')
 if set(data) == {'N', 'Y'}:
     n, y = data['N'], data['Y']
-    assert n['booths'] == y['booths'] and n['route'] == y['route'], 'N/Yでブース・巡回座標が不一致'
+    assert n['booths'] == y['booths'] and n['route'] == y['route'] and n['pmPaths'] == y['pmPaths'], 'N/Yでブース・巡回座標・PM順路線が不一致'
     ni, yi = {i['id']: i for i in n['items']}, {i['id']: i for i in y['items']}
     assert all(ni[k] == yi[k] for k in ni.keys() & yi.keys()), '共通（all）商品の内容が不一致'
     rows = {k.split('-')[0] for k in ni.keys() | yi.keys()}

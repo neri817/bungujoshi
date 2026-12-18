@@ -15,4 +15,4 @@
 新規Publicリポジトリを作成。private-dataを絶対にコミットしない。GitHub Settings > Pages > Source: GitHub Actions。ActionsからDeploy static PWAを手動実行。公開前にgit diff --cachedと履歴を確認（ACCEPTANCE.md B）。ZIPそのものを公開しない。
 
 ## iPhone
-SafariでURLを開きホーム画面に追加。ホーム画面から起動し設定で各自のJSONとmap.pngを取り込む。ファイルはAirDrop等で個別に渡す。機内モードで再起動テスト。バックアップは共有シートから「ファイル」に保存し、PNGは別途保持する。
+SafariでURLを開きホーム画面に追加。ホーム画面から起動し設定で各自のJSONと無印地図 map-plain.png を取り込む。ファイルはAirDrop等で個別に渡す。機内モードで再起動テスト。バックアップは共有シートから「ファイル」に保存し、PNGは別途保持する。
