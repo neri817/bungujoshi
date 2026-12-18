@@ -1,6 +1,6 @@
 'use strict';
 // 公開ファイルを変更したらCACHEの版を上げ、app.jsのVERSIONも合わせる。skipWaitingはページからの明示指示のときだけ行う。
-const CACHE='event-nav-v6';const FILES=['./','./index.html','./app.css','./app.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const CACHE='event-nav-v7';const FILES=['./','./index.html','./app.css','./app.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 const URLS=FILES.map(f=>new URL(f,self.registration.scope).href);
 // cache:'reload'でHTTPキャッシュ上の旧版混入を防ぐ。1件でも失敗すればインストール全体が失敗し、旧版が使われ続ける。
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:'reload'}))))));
