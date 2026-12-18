@@ -281,6 +281,8 @@ def main():
         sw_ = p.js("[...document.querySelectorAll('#pins polyline')].map(l=>+l.getAttribute('stroke-width'))")
         check('次の地点への区間を強調', sw_[1] > sw_[0] * 1.5, sw_)
         check('AM順路線はティール', p.js("[...document.querySelectorAll('#pins polyline')].every(l=>l.getAttribute('stroke')==='#00838f')") is True)
+        fills = p.js("Object.fromEntries([...document.querySelectorAll('#pins circle')].filter(c=>c.getAttribute('fill')!=='none'&&['200','900'].includes(c.getAttribute('cx'))).map(c=>[c.getAttribute('cx'),c.getAttribute('fill')]))")
+        check('未完了ブース：AM商品はティール・PM商品は赤紫', fills == {'200': '#00838f', '900': '#9e2859'}, fills)
         check('訪問済みAM地点は緑・次の地点は橙', p.js("[...document.querySelectorAll('#pins circle')].map(c=>c.getAttribute('fill')).filter(f=>f==='#27835b'||f==='#d9480f').join()") == '#27835b,#d9480f')
         fs = p.js("[...document.querySelectorAll('#pins text')].map(t=>Math.round(t.getBoundingClientRect().height))")
         check('番号の文字は拡大率に依存せず読める大きさ', all(9 <= h <= 22 for h in fs), fs)
